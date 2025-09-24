@@ -26,7 +26,7 @@ interface NavbarProps {
 
 export function Navbar({ onMenuToggle }: NavbarProps) {
   const [location] = useLocation();
-  const { user } = useAuth() as { user: UserType | null };
+  const { user, logout } = useAuth();
 
   const navItems = [
     { path: '/', label: 'Dashboard' },
@@ -35,16 +35,13 @@ export function Navbar({ onMenuToggle }: NavbarProps) {
     { path: '/protocols', label: 'Protocols' },
   ];
 
-  const handleLogout = () => {
-    window.location.href = '/api/logout';
+  const handleLogout = async () => {
+    await logout();
   };
 
   const getUserInitials = () => {
-    if (user?.firstName && user?.lastName) {
-      return `${user.firstName[0]}${user.lastName[0]}`;
-    }
-    if (user?.email) {
-      return user.email[0].toUpperCase();
+    if (user?.username) {
+      return user.username[0].toUpperCase();
     }
     return 'U';
   };
@@ -112,7 +109,7 @@ export function Navbar({ onMenuToggle }: NavbarProps) {
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="relative h-8 w-8 rounded-full" data-testid="button-user-menu">
                   <Avatar className="h-8 w-8">
-                    <AvatarImage src={user?.profileImageUrl || ''} alt={user?.email || 'User'} />
+                    <AvatarImage src={ ''} alt={user?.username || 'User'} />
                     <AvatarFallback className="bg-gradient-to-br from-accent to-primary text-white text-sm">
                       {getUserInitials()}
                     </AvatarFallback>
@@ -122,10 +119,7 @@ export function Navbar({ onMenuToggle }: NavbarProps) {
               <DropdownMenuContent className="w-56" align="end" forceMount>
                 <div className="flex flex-col space-y-1 p-2">
                   <p className="text-sm font-medium leading-none" data-testid="user-name">
-                    {user?.firstName && user?.lastName 
-                      ? `${user.firstName} ${user.lastName}`
-                      : user?.email || 'User'
-                    }
+                    {user?.username || 'User'}
                   </p>
                   <p className="text-xs leading-none text-muted-foreground" data-testid="user-email">
                     {user?.email}

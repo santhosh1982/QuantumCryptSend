@@ -14,24 +14,27 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { relations } from "drizzle-orm";
 
-// Session storage table (required for Replit Auth)
+// Session storage table for connect-pg-simple
 export const sessions = pgTable(
   "sessions",
   {
     sid: varchar("sid").primaryKey(),
     sess: jsonb("sess").notNull(),
-    expire: timestamp("expire").notNull(),
+    expire: timestamp("expire", { withTimezone: true }).notNull(),
   },
-  (table) => [index("IDX_session_expire").on(table.expire)],
+  (table) => {
+    return {
+      expireIdx: index("IDX_session_expire").on(table.expire),
+    };
+  }
 );
 
-// User storage table (required for Replit Auth)
+// User storage table
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  email: varchar("email").unique(),
-  firstName: varchar("first_name"),
-  lastName: varchar("last_name"),
-  profileImageUrl: varchar("profile_image_url"),
+  username: varchar("username", { length: 255 }).notNull().unique(),
+  email: varchar("email", { length: 255 }).notNull().unique(),
+  hashedPassword: text("hashed_password").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -42,7 +45,7 @@ export const quantumProtocolEnum = pgEnum('quantum_protocol', ['BB84', 'E91', 'S
 // User preferences for quantum protocols
 export const userPreferences = pgTable("user_preferences", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  userId: varchar("user_id").references(() => users.id).notNull(),
+  userId: varchar("user_id").references(() => users.id).notNull().unique(),
   preferredProtocol: quantumProtocolEnum("preferred_protocol").default('BB84'),
   securityLevel: varchar("security_level").default('maximum'),
   keyGenerationRate: integer("key_generation_rate").default(1200),
@@ -164,6 +167,12 @@ export const protocolSessionsRelations = relations(protocolSessions, ({ one }) =
 }));
 
 // Insert schemas
+export const insertUserSchema = createInsertSchema(users).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export const insertUserPreferencesSchema = createInsertSchema(userPreferences).omit({
   id: true,
   createdAt: true,

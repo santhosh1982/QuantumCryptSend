@@ -6,7 +6,6 @@ import {
   fileAttachments,
   protocolSessions,
   type User,
-  type UpsertUser,
   type UserPreferences,
   type InsertUserPreferences,
   type QuantumKey,
@@ -22,10 +21,6 @@ import { db } from "./db";
 import { eq, desc, and, or } from "drizzle-orm";
 
 export interface IStorage {
-  // User operations (required for Replit Auth)
-  getUser(id: string): Promise<User | undefined>;
-  upsertUser(user: UpsertUser): Promise<User>;
-  
   // User preferences
   getUserPreferences(userId: string): Promise<UserPreferences | undefined>;
   upsertUserPreferences(prefs: InsertUserPreferences): Promise<UserPreferences>;
@@ -50,31 +45,10 @@ export interface IStorage {
   updateProtocolSession(id: string, updates: Partial<ProtocolSession>): Promise<ProtocolSession>;
   
   // Get all users for messaging
-  getAllUsers(): Promise<User[]>;
+  getAllUsers(): Promise<Pick<User, 'id' | 'username'>[]>;
 }
 
 export class DatabaseStorage implements IStorage {
-  // User operations (required for Replit Auth)
-  async getUser(id: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.id, id));
-    return user;
-  }
-
-  async upsertUser(userData: UpsertUser): Promise<User> {
-    const [user] = await db
-      .insert(users)
-      .values(userData)
-      .onConflictDoUpdate({
-        target: users.id,
-        set: {
-          ...userData,
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-    return user;
-  }
-
   // User preferences
   async getUserPreferences(userId: string): Promise<UserPreferences | undefined> {
     const [prefs] = await db
@@ -187,8 +161,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Get all users for messaging
-  async getAllUsers(): Promise<User[]> {
-    return await db.select().from(users).orderBy(users.firstName, users.lastName);
+  async getAllUsers(): Promise<Pick<User, 'id' | 'username'>[]> {
+    return await db.select({ id: users.id, username: users.username }).from(users).orderBy(users.username);
   }
 }
 

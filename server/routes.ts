@@ -1,37 +1,61 @@
-import type { Express } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { setupAuth, isAuthenticated } from "./replitAuth";
 import { insertUserPreferencesSchema, insertQuantumKeySchema, insertMessageSchema } from "@shared/schema";
 import multer from "multer";
 import sharp from "sharp";
 import crypto from "crypto";
+import session from "express-session";
+import connectPgSimple from "connect-pg-simple";
+import { db } from "./db";
+import { authRouter } from "./auth";
+
+// Define a custom request type that includes the session user
+interface AuthenticatedRequest extends Request {
+  session: session.Session & Partial<session.SessionData> & { userId?: string };
+}
 
 const upload = multer({ 
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 } // 10MB limit
 });
 
-export async function registerRoutes(app: Express): Promise<Server> {
-  // Auth middleware
-  await setupAuth(app);
+// Middleware to check if the user is authenticated
+function isAuthenticated(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (req.session && req.session.userId) {
+    return next();
+  }
+  res.status(401).json({ message: "Unauthorized" });
+}
 
-  // Auth routes
-  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
-      res.json(user);
-    } catch (error) {
-      console.error("Error fetching user:", error);
-      res.status(500).json({ message: "Failed to fetch user" });
-    }
+export async function registerRoutes(app: Express): Promise<Server> {
+  // Session middleware setup
+  const PgStore = connectPgSimple(session);
+  const sessionStore = new PgStore({
+    pool: db.session.pool,
+    tableName: "sessions",
   });
 
+  app.use(
+    session({
+      store: sessionStore,
+      secret: process.env.SESSION_SECRET || "a-very-strong-secret-that-you-should-change",
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+        httpOnly: true,
+      },
+    }),
+  );
+
+  // Register the new auth router
+  app.use("/api/auth", authRouter);
+
   // User preferences routes
-  app.get('/api/preferences', isAuthenticated, async (req: any, res) => {
+  app.get('/api/preferences', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       const preferences = await storage.getUserPreferences(userId);
       res.json(preferences);
     } catch (error) {
@@ -40,9 +64,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/preferences', isAuthenticated, async (req: any, res) => {
+  app.post('/api/preferences', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       const validatedData = insertUserPreferencesSchema.parse({
         ...req.body,
         userId,
@@ -57,9 +81,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Quantum keys routes
-  app.get('/api/quantum-keys', isAuthenticated, async (req: any, res) => {
+  app.get('/api/quantum-keys', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       const keys = await storage.getUserQuantumKeys(userId);
       res.json(keys);
     } catch (error) {
@@ -68,13 +92,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/quantum-keys', isAuthenticated, async (req: any, res) => {
+  app.post('/api/quantum-keys', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       
-      // Generate quantum key data (simulation) 
-      const keyData = crypto.randomBytes(256).toString('base64'); // 2048-bit key
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+      const keyData = crypto.randomBytes(256).toString('base64');
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
       
       const validatedData = insertQuantumKeySchema.parse({
         userId,
@@ -92,9 +115,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Messages routes
-  app.get('/api/messages', isAuthenticated, async (req: any, res) => {
+  app.get('/api/messages', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       const messages = await storage.getUserMessages(userId);
       res.json(messages);
     } catch (error) {
@@ -103,9 +126,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get('/api/messages/conversation/:userId', isAuthenticated, async (req: any, res) => {
+  app.get('/api/messages/conversation/:userId', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const currentUserId = req.user.claims.sub;
+      const currentUserId = req.session.userId!;
       const otherUserId = req.params.userId;
       const messages = await storage.getConversation(currentUserId, otherUserId);
       res.json(messages);
@@ -115,13 +138,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/messages', isAuthenticated, async (req: any, res) => {
+  app.post('/api/messages', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       
-      // Encrypt message content (simulation)
       const { content, recipientId, protocol = 'BB84' } = req.body;
-      const encryptedContent = Buffer.from(content).toString('base64'); // Simple simulation
+      const encryptedContent = Buffer.from(content).toString('base64');
       
       const validatedData = insertMessageSchema.parse({
         senderId: userId,
@@ -140,25 +162,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Image encryption route
-  app.post('/api/messages/image', isAuthenticated, upload.single('image'), async (req: any, res) => {
+  app.post('/api/messages/image', isAuthenticated, upload.single('image'), async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       const { recipientId, protocol = 'BB84' } = req.body;
       
       if (!req.file) {
         return res.status(400).json({ message: "No image file provided" });
       }
 
-      // Process and encrypt image
       const processedImage = await sharp(req.file.buffer)
         .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 80 })
         .toBuffer();
 
-      // Encrypt image data (simulation)
       const encryptedImageData = Buffer.from(processedImage).toString('base64');
       
-      // Create message
       const message = await storage.createMessage({
         senderId: userId,
         recipientId,
@@ -167,7 +186,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         messageType: 'image',
       });
 
-      // Create file attachment
       await storage.createFileAttachment({
         messageId: message.id,
         filename: req.file.originalname,
@@ -184,9 +202,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Protocol sessions routes
-  app.get('/api/protocol-sessions', isAuthenticated, async (req: any, res) => {
+  app.get('/api/protocol-sessions', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       const sessions = await storage.getUserProtocolSessions(userId);
       res.json(sessions);
     } catch (error) {
@@ -195,17 +213,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/protocol-sessions', isAuthenticated, async (req: any, res) => {
+  app.post('/api/protocol-sessions', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session.userId!;
       const { responderId, protocol } = req.body;
       
       const session = await storage.createProtocolSession({
         initiatorId: userId,
         responderId,
         protocol,
-        keyGenerationRate: 1200 + Math.floor(Math.random() * 800), // Simulate varying rates
-        errorRate: (Math.random() * 0.1).toFixed(3) + '%', // Simulate low error rates
+        keyGenerationRate: 1200 + Math.floor(Math.random() * 800),
+        errorRate: (Math.random() * 0.1).toFixed(3) + '%',
         sessionData: {
           photonCount: Math.floor(Math.random() * 10000) + 5000,
           coherenceTime: Math.floor(Math.random() * 100) + 50,
@@ -220,11 +238,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Users route for messaging
-  app.get('/api/users', isAuthenticated, async (req: any, res) => {
+  app.get('/api/users', isAuthenticated, async (req: AuthenticatedRequest, res) => {
     try {
-      const currentUserId = req.user.claims.sub;
+      const currentUserId = req.session.userId!;
       const users = await storage.getAllUsers();
-      // Filter out current user
       const otherUsers = users.filter(user => user.id !== currentUserId);
       res.json(otherUsers);
     } catch (error) {
